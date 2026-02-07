@@ -18,7 +18,8 @@ import { toolDefinitions } from './tool-definitions.js';
 import { config, log } from './config.js';
 import * as dbxApi from './dbx-api.js';
 
-// Define resource templates
+const isTestMode = process.env.NODE_ENV === 'test' || process.env.TEST_MODE === 'true';
+
 const resourceTemplates = [
   {
     uriTemplate: 'dbx://{path}',
@@ -88,7 +89,6 @@ class DbxServer {
     this.setupHandlers();
     this.setupPromptHandlers();
 
-    // Error handling
     this.server.onerror = (error: Error & { code?: string }) => {
       log.error('Server error:', { 
         error: error.message, 
@@ -104,34 +104,31 @@ class DbxServer {
   }
 
   private setupHandlers() {
-    // Resource handlers
     this.server.setRequestHandler(ListResourcesRequestSchema, handleListResources);
     this.server.setRequestHandler(ReadResourceRequestSchema, handleReadResource);
     this.server.setRequestHandler(ListResourceTemplatesRequestSchema, async () => ({
       resourceTemplates
     }));
 
-    // Tool handlers
     this.server.setRequestHandler(ListToolsRequestSchema, async () => ({
       tools: toolDefinitions
     }));
 
     this.server.setRequestHandler(CallToolRequestSchema, async (request) => {
-      // Verify authentication
-      if (!config.dropbox.accessToken && !await getValidAccessToken()) {
-        throw new McpError(
-          ErrorCode.InvalidRequest,
-          'No valid access token available. Please authenticate first.'
-        );
+      if (!isTestMode) {
+        if (!config.dropbox.accessToken && !await getValidAccessToken()) {
+          throw new McpError(
+            ErrorCode.InvalidRequest,
+            'No valid access token available. Please authenticate first.'
+          );
+        }
       }
 
-      // Log request (without sensitive data)
       log.info('Tool request:', { 
         tool: request.params.name,
         args: this.sanitizeArgs(request.params.arguments)
       });
 
-      // Handle tool requests
       const result = await (async () => {
         switch (request.params.name) {
           case 'list_files':
@@ -153,7 +150,6 @@ class DbxServer {
               permanent: Boolean(request.params.arguments?.permanent)
             });
           case 'delete_item':
-            // Legacy delete operation - logs a warning and uses safe delete with default settings
             log.warn('Legacy delete operation used', { path: request.params.arguments?.path });
             return await dbxApi.safeDeleteItem({
               path: String(request.params.arguments?.path),
@@ -213,7 +209,6 @@ class DbxServer {
   private sanitizeArgs(args: any): any {
     if (!args) return args;
     const sanitized = { ...args };
-    // Remove sensitive data from logs
     if (sanitized.content) sanitized.content = '[CONTENT]';
     return sanitized;
   }
